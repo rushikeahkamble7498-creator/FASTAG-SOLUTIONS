@@ -1,0 +1,8 @@
+{
+  "name": "FASTAG SOLUTIONS",
+  "description": "FASTAG SOLUTIONS — Professional FASTag registration, KYC, hotlist removal, replacement, dispute support, and citizen service portal led by Dipak Karle in Sillod, Maharashtra.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

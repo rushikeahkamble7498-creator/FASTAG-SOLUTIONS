@@ -1,0 +1,630 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives & Role Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedCeo() {
+      return isVerifiedUser() &&
+        request.auth.token.email == 'rushikeahkamble7498@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isCeo() {
+      return isBootstrappedCeo() || (
+        isVerifiedUser() &&
+        userDocExists() &&
+        currentUserData().isActive == true &&
+        currentUserData().role == 'ceo'
+      );
+    }
+
+    function isAdmin() {
+      return isCeo() || (
+        isVerifiedUser() &&
+        userDocExists() &&
+        currentUserData().isActive == true &&
+        currentUserData().role == 'admin'
+      );
+    }
+
+    function isStaffOrHigher() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        userDocExists() &&
+        currentUserData().isActive == true &&
+        currentUserData().role == 'staff'
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'email', 'phone', 'address', 'city',
+          'vehicleNumber', 'role', 'emailVerified', 'phoneVerified',
+          'isActive', 'designation', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'phone', 'address', 'city',
+          'vehicleNumber', 'role', 'emailVerified', 'phoneVerified',
+          'isActive', 'designation', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 150 &&
+        data.phone is string && data.phone.size() <= 20 &&
+        data.address is string && data.address.size() <= 300 &&
+        data.city is string && data.city.size() <= 80 &&
+        data.vehicleNumber is string && data.vehicleNumber.size() <= 20 &&
+        data.role in ['citizen', 'staff', 'admin', 'ceo'] &&
+        data.emailVerified is bool &&
+        data.phoneVerified is bool &&
+        data.isActive is bool &&
+        data.designation is string && data.designation.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll([
+          'inviteId', 'email', 'fullName', 'role', 'designation',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'inviteId', 'email', 'fullName', 'role', 'designation',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.inviteId) &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 150 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.role in ['staff', 'admin'] &&
+        data.designation is string && data.designation.size() >= 2 && data.designation.size() <= 80 &&
+        data.status in ['pending', 'activated', 'revoked'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'applicationId', 'referenceNo', 'citizenId', 'citizenName',
+          'citizenEmail', 'citizenPhone', 'serviceSlug', 'serviceTitle',
+          'vehicleNumber', 'vehicleClass', 'fastagBank', 'tagOrAccountId',
+          'notes', 'status', 'staffRemarks', 'assignedStaffId',
+          'assignedStaffName', 'documentCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'applicationId', 'referenceNo', 'citizenId', 'citizenName',
+          'citizenEmail', 'citizenPhone', 'serviceSlug', 'serviceTitle',
+          'vehicleNumber', 'vehicleClass', 'fastagBank', 'tagOrAccountId',
+          'notes', 'status', 'staffRemarks', 'assignedStaffId',
+          'assignedStaffName', 'documentCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.applicationId) &&
+        data.referenceNo is string && data.referenceNo.size() >= 5 && data.referenceNo.size() <= 32 &&
+        data.referenceNo.matches('^[A-Z0-9\\-]+$') &&
+        isValidId(data.citizenId) &&
+        data.citizenName is string && data.citizenName.size() >= 2 && data.citizenName.size() <= 100 &&
+        data.citizenEmail is string && data.citizenEmail.size() >= 5 && data.citizenEmail.size() <= 150 &&
+        data.citizenPhone is string && data.citizenPhone.size() >= 7 && data.citizenPhone.size() <= 20 &&
+        data.serviceSlug in [
+          'new-fastag-registration', 'kyc-update', 're-kyc-assistance',
+          'hotlist-removal', 'fastag-closure', 'fastag-replacement',
+          'balance-check', 'transaction-dispute', 'vehicle-number-update',
+          'complaints-support'
+        ] &&
+        data.serviceTitle is string && data.serviceTitle.size() >= 3 && data.serviceTitle.size() <= 100 &&
+        data.vehicleNumber is string && data.vehicleNumber.size() >= 4 && data.vehicleNumber.size() <= 20 &&
+        data.vehicleNumber.matches('^[A-Z0-9\\s\\-]+$') &&
+        data.vehicleClass is string && data.vehicleClass.size() >= 2 && data.vehicleClass.size() <= 40 &&
+        data.fastagBank is string && data.fastagBank.size() >= 2 && data.fastagBank.size() <= 80 &&
+        data.tagOrAccountId is string && data.tagOrAccountId.size() <= 60 &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        data.status in ['submitted', 'in_review', 'action_required', 'approved', 'completed', 'rejected'] &&
+        data.staffRemarks is string && data.staffRemarks.size() <= 800 &&
+        data.assignedStaffId is string && data.assignedStaffId.size() <= 128 &&
+        data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
+        data.documentCount is int && data.documentCount >= 0 && data.documentCount <= 25 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidApplicationDocument(data) {
+      return data.keys().hasAll([
+          'docId', 'applicationId', 'ownerId', 'docType', 'fileName',
+          'fileUrl', 'mimeType', 'sizeBytes', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'docId', 'applicationId', 'ownerId', 'docType', 'fileName',
+          'fileUrl', 'mimeType', 'sizeBytes', 'createdAt'
+        ]) &&
+        isValidId(data.docId) &&
+        isValidId(data.applicationId) &&
+        isValidId(data.ownerId) &&
+        data.docType in [
+          'RC Book', 'Aadhaar Card', 'PAN Card', 'Vehicle Photo',
+          'FASTag Photo', 'Transaction Proof', 'Other Document'
+        ] &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        data.fileUrl is string && data.fileUrl.size() >= 5 && data.fileUrl.size() <= 400 &&
+        data.fileUrl.matches('^/api/files/documents/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_.\\-]+$') &&
+        data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 80 &&
+        data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 10485760 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'notificationId', 'userId', 'applicationId', 'title',
+          'message', 'type', 'isRead', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'notificationId', 'userId', 'applicationId', 'title',
+          'message', 'type', 'isRead', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.notificationId) &&
+        isValidId(data.userId) &&
+        data.applicationId is string && data.applicationId.size() <= 128 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+        data.type in ['status_update', 'document_request', 'system_notice'] &&
+        data.isRead is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotice(data) {
+      return data.keys().hasAll([
+          'noticeId', 'title', 'body', 'category', 'isActive',
+          'publishedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'noticeId', 'title', 'body', 'category', 'isActive',
+          'publishedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.noticeId) &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 150 &&
+        data.body is string && data.body.size() >= 5 && data.body.size() <= 1000 &&
+        data.category in ['Service Alert', 'Highway Update', 'KYC Circular', 'Office Notice'] &&
+        data.isActive is bool &&
+        isValidId(data.publishedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaBanner(data) {
+      return data.keys().hasAll([
+          'bannerId', 'title', 'caption', 'mediaType', 'mediaUrl',
+          'isActive', 'sortOrder', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'bannerId', 'title', 'caption', 'mediaType', 'mediaUrl',
+          'isActive', 'sortOrder', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.bannerId) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.caption is string && data.caption.size() <= 300 &&
+        data.mediaType in ['image', 'video'] &&
+        data.mediaUrl is string && data.mediaUrl.size() >= 5 && data.mediaUrl.size() <= 400 &&
+        data.mediaUrl.matches('^/api/files/media/[a-zA-Z0-9_.\\-]+$') &&
+        data.isActive is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        isValidId(data.uploadedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll([
+          'maintenanceMode', 'maintenanceMessage', 'supportHours',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'maintenanceMode', 'maintenanceMessage', 'supportHours',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.maintenanceMode is bool &&
+        data.maintenanceMessage is string && data.maintenanceMessage.size() <= 400 &&
+        data.supportHours is string && data.supportHours.size() <= 120 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidContactInquiry(data) {
+      return data.keys().hasAll([
+          'inquiryId', 'name', 'phone', 'email', 'subject',
+          'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'inquiryId', 'name', 'phone', 'email', 'subject',
+          'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.inquiryId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20 &&
+        data.email is string && data.email.size() <= 150 &&
+        data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 150 &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 1200 &&
+        data.status in ['new', 'in_progress', 'resolved'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'logId', 'actorId', 'actorName', 'actorRole', 'action',
+          'targetType', 'targetId', 'details', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId', 'actorId', 'actorName', 'actorRole', 'action',
+          'targetType', 'targetId', 'details', 'createdAt'
+        ]) &&
+        isValidId(data.logId) &&
+        isValidId(data.actorId) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        data.actorRole in ['staff', 'admin', 'ceo'] &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 100 &&
+        data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 60 &&
+        data.targetId is string && data.targetId.size() <= 128 &&
+        data.details is string && data.details.size() <= 400 &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Users (PII Protected)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaffOrHigher());
+      allow list: if isStaffOrHigher();
+
+      allow create: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().emailVerified == (request.auth.token.email_verified == true) &&
+        incoming().phoneVerified == (request.auth.token.phone_number != null) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().isActive == true &&
+        (
+          (isBootstrappedCeo() && incoming().role == 'ceo') ||
+          (incoming().role == 'citizen' && incoming().designation == '')
+        );
+
+      allow update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: CEO can update any user role/status/profile
+          isCeo() ||
+          // Tier 1B: Admin can manage citizens and staff (cannot promote/demote CEO)
+          (
+            isAdmin() &&
+            existing().role != 'ceo' &&
+            incoming().role in ['citizen', 'staff', 'admin']
+          ) ||
+          // Tier 2: Verified owner updates own contact/vehicle details or verification flags
+          (
+            isVerifiedUser() &&
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().isActive == existing().isActive &&
+            incoming().designation == existing().designation &&
+            incoming().email == existing().email &&
+            incoming().emailVerified == (request.auth.token.email_verified == true) &&
+            (
+              (
+                incoming().phoneVerified == existing().phoneVerified &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'fullName', 'phone', 'address', 'city', 'vehicleNumber',
+                  'emailVerified', 'updatedAt'
+                ])
+              ) ||
+              (
+                request.auth.token.phone_number != null &&
+                incoming().phoneVerified == true &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'phone', 'phoneVerified', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(userId) && isCeo() && userId != request.auth.uid;
+    }
+
+    // 2. Staff Invites (Admin / CEO Only)
+    match /staffInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(inviteId) &&
+        isAdmin() &&
+        isValidStaffInvite(incoming()) &&
+        incoming().inviteId == inviteId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId) &&
+        isAdmin() &&
+        isValidStaffInvite(incoming()) &&
+        incoming().inviteId == existing().inviteId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'designation', 'status', 'fullName', 'updatedAt']);
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    // 3. FASTag Applications
+    match /applications/{applicationId} {
+      allow get: if isValidId(applicationId) && (
+        isStaffOrHigher() ||
+        (isSignedIn() && existing().citizenId == request.auth.uid)
+      );
+      allow list: if isStaffOrHigher() ||
+        (isSignedIn() && resource.data.citizenId == request.auth.uid);
+
+      allow create: if isValidId(applicationId) &&
+        isVerifiedUser() &&
+        isValidApplication(incoming()) &&
+        incoming().applicationId == applicationId &&
+        incoming().citizenId == request.auth.uid &&
+        incoming().status == 'submitted' &&
+        incoming().staffRemarks == '' &&
+        incoming().assignedStaffId == '' &&
+        incoming().assignedStaffName == '' &&
+        incoming().documentCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isValidId(applicationId) &&
+        isVerifiedUser() &&
+        isValidApplication(incoming()) &&
+        incoming().applicationId == existing().applicationId &&
+        incoming().referenceNo == existing().referenceNo &&
+        incoming().citizenId == existing().citizenId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isStaffOrHigher() &&
+            existing().status != 'completed' &&
+            existing().status != 'rejected' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'staffRemarks', 'assignedStaffId', 'assignedStaffName', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().citizenId == request.auth.uid &&
+            existing().status in ['submitted', 'action_required'] &&
+            incoming().status == existing().status &&
+            incoming().staffRemarks == existing().staffRemarks &&
+            incoming().assignedStaffId == existing().assignedStaffId &&
+            incoming().assignedStaffName == existing().assignedStaffName &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'notes', 'tagOrAccountId', 'documentCount', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(applicationId) && isCeo();
+
+      // Master Gate Subcollection: Application Documents
+      match /documents/{docId} {
+        allow get: if isValidId(applicationId) && isValidId(docId) && (
+          isStaffOrHigher() ||
+          (
+            isSignedIn() &&
+            get(/databases/$(database)/documents/applications/$(applicationId)).data.citizenId == request.auth.uid
+          )
+        );
+        allow list: if isValidId(applicationId) && (
+          isStaffOrHigher() ||
+          (
+            isSignedIn() &&
+            get(/databases/$(database)/documents/applications/$(applicationId)).data.citizenId == request.auth.uid
+          )
+        );
+        allow create: if isValidId(applicationId) && isValidId(docId) &&
+          isVerifiedUser() &&
+          isValidApplicationDocument(incoming()) &&
+          incoming().docId == docId &&
+          incoming().applicationId == applicationId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/applications/$(applicationId)) &&
+          get(/databases/$(database)/documents/applications/$(applicationId)).data.citizenId == request.auth.uid;
+
+        allow update: if false;
+        allow delete: if isValidId(applicationId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    // 4. Citizen Notifications
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (
+        isStaffOrHigher() ||
+        (isSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isStaffOrHigher() ||
+        (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(notificationId) &&
+        isVerifiedUser() &&
+        isValidNotification(incoming()) &&
+        incoming().notificationId == notificationId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isStaffOrHigher() ||
+          (incoming().userId == request.auth.uid && incoming().type == 'status_update')
+        );
+
+      allow update: if isValidId(notificationId) &&
+        isVerifiedUser() &&
+        isValidNotification(incoming()) &&
+        incoming().notificationId == existing().notificationId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // 5. Public Notices
+    match /notices/{noticeId} {
+      allow get: if isValidId(noticeId) && (existing().isActive == true || isStaffOrHigher());
+      allow list: if resource.data.isActive == true || isStaffOrHigher();
+      allow create: if isValidId(noticeId) &&
+        isAdmin() &&
+        isValidNotice(incoming()) &&
+        incoming().noticeId == noticeId &&
+        incoming().publishedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(noticeId) &&
+        isAdmin() &&
+        isValidNotice(incoming()) &&
+        incoming().noticeId == existing().noticeId &&
+        incoming().publishedBy == existing().publishedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(noticeId) && isAdmin();
+    }
+
+    // 6. Media Banners & Videos
+    match /mediaBanners/{bannerId} {
+      allow get: if isValidId(bannerId) && (existing().isActive == true || isStaffOrHigher());
+      allow list: if resource.data.isActive == true || isStaffOrHigher();
+      allow create: if isValidId(bannerId) &&
+        isAdmin() &&
+        isValidMediaBanner(incoming()) &&
+        incoming().bannerId == bannerId &&
+        incoming().uploadedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(bannerId) &&
+        isAdmin() &&
+        isValidMediaBanner(incoming()) &&
+        incoming().bannerId == existing().bannerId &&
+        incoming().uploadedBy == existing().uploadedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'caption', 'isActive', 'sortOrder', 'updatedAt']);
+      allow delete: if isValidId(bannerId) && isAdmin();
+    }
+
+    // 7. Site Settings (Maintenance Mode)
+    match /siteSettings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId) &&
+        settingId == 'public' &&
+        isAdmin() &&
+        isValidSiteSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) &&
+        settingId == 'public' &&
+        isAdmin() &&
+        isValidSiteSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'maintenanceMode', 'maintenanceMessage', 'supportHours', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 8. Contact Us Inquiries
+    match /contactInquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId) && isStaffOrHigher();
+      allow list: if isStaffOrHigher();
+      allow create: if isValidId(inquiryId) &&
+        isValidContactInquiry(incoming()) &&
+        incoming().inquiryId == inquiryId &&
+        incoming().status == 'new' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(inquiryId) &&
+        isStaffOrHigher() &&
+        isValidContactInquiry(incoming()) &&
+        incoming().inquiryId == existing().inquiryId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    // 9. Executive Audit Logs (Immutable)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) &&
+        isStaffOrHigher() &&
+        isValidAuditLog(incoming()) &&
+        incoming().logId == logId &&
+        incoming().actorId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
